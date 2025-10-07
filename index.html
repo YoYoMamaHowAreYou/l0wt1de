@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Low Tide 🌊</title>
+
+<!-- PWA links -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#023047">
+<link rel="apple-touch-icon" href="logo.png">
+
+<style>
+:root { --bg1: #a8edea; --bg2: #fbc2eb; }
+body {
+  margin: 0; padding: 40px 0 0; min-height: 100vh;
+  font-family: 'Comic Neue', 'Shadows Into Light', cursive, sans-serif;
+  display: flex; justify-content: center; align-items: flex-start;
+  background: linear-gradient(135deg, var(--bg1), var(--bg2));
+  background-size: 400% 400%;
+  transition: background 3s ease-in-out; color: #023047;
+}
+@keyframes gradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.card {
+  width: 90%; max-width: 700px; background: rgba(255,250,240,0.95);
+  border: 3px dashed #a2d2ff; border-radius: 20px; padding: 20px;
+  box-shadow: 6px 6px 0 #8ecae6; display: flex; flex-direction: column; align-items: center;
+  margin-bottom: 20px;
+}
+h1,h2,h3{ margin:8px 0; font-family:'Shadows Into Light'; text-align:center; }
+input,textarea,button{
+  width:90%; padding:12px; margin:8px 0; border-radius:20px;
+  border:2px dashed #a2d2ff; background:#fff; font-family:'Comic Neue', cursive;
+}
+button{ cursor:pointer; font-weight:bold; background:#caf0f8; border-color:#90e0ef; transition: transform 0.2s, background 0.2s; }
+button:hover{ transform:scale(1.03) rotate(-1deg); background:#90e0ef; }
+#messages{ width:100%; max-height:320px; overflow-y:auto; padding:10px; border:3px dashed #a2d2ff; border-radius:16px; background:rgba(253,246,240,0.95); display:flex; flex-direction:column; font-family:monospace; font-size:0.9em; }
+.message{ margin-bottom:6px; padding:8px; border-radius:12px; background:#e0f7fa; box-shadow:2px 2px 0 #8ecae6; max-width:90%; word-wrap:break-word; color:#023047; }
+#happiness-meter{ width:90%; height:24px; background:#fff; border:2px dashed #a2d2ff; border-radius:12px; overflow:hidden; display:flex; align-items:center; margin-top:10px; }
+#happiness-bar{ height:100%; width:50%; background:linear-gradient(90deg,#ffc8dd,#bde0fe); transition:width 0.5s ease; }
+#tide-notes{ width:90%; margin-top:12px; padding:10px; border:2px dashed #90e0ef; border-radius:12px; background:#fff8f8; text-align:center; font-family:'Comic Neue'; }
+#rules-card,#bottle-modal{ position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:9999; display:none; }
+.overlay{ background:rgba(0,0,0,0.3); position:fixed; top:0; left:0; width:100%; height:100%; z-index:9998; display:none; }
+</style>
+
+<link href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&family=Shadows+Into+Light&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.42.3/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/emailjs-com@3.2.0/dist/email.min.js"></script>
+</head>
+<body>
+
+<div class="card" id="login-card">
+  <h1>Low Tide 🌊</h1>
+  <input id="login-username" placeholder="Choose a username">
+  <input id="login-password" type="password" placeholder="Enter password">
+  <button onclick="enterChat()">Dive In</button>
+</div>
+
+<div class="card" id="chat-card" style="display:none;">
+  <h2>Lo-Fi Tide Chat</h2>
+  <div id="prompt" class="small" style="margin-bottom:6px; text-align:center;"></div>
+  <div id="messages"></div>
+  <textarea id="message-input" rows="2" placeholder="Drop a chill thought..."></textarea>
+  <button onclick="sendMessage()">Send</button>
+  <button onclick="openBottleModal()">Send a Bottle 🌊</button>
+  <div id="happiness-meter"><div id="happiness-bar"></div></div>
+  <div id="tide-notes" class="small"></div>
+  <div style="margin-top:12px; width:90%; display:flex; gap:8px; justify-content:space-between;">
+    <button onclick="showRules()">Rules</button>
+    <button onclick="logout()">Leave</button>
+  </div>
+</div>
+
+<div class="card" id="mod-panel" style="display:none;">
+  <h2>Mod Panel 🦀</h2>
+  <input id="ban-input" placeholder="Username to ban">
+  <button onclick="permaBan()">Perma-Ban</button>
+  <div id="banned-display" class="small" style="margin-top:8px;"></div>
+</div>
+
+<div class="overlay" id="overlay"></div>
+
+<div class="card" id="rules-card">
+  <h2>Community Rules</h2>
+  <ul style="text-align:left;">
+    <li>Be kind & respectful at all times.</li>
+    <li>No toxicity or harassment.</li>
+    <li>Any predatory behavior gets instant permaban.</li>
+    <li>Moderator decisions are final.</li>
+  </ul>
+  <button onclick="hideRules()">Back</button>
+</div>
+
+<div class="card" id="bottle-modal">
+  <h2>Message in a Bottle</h2>
+  <textarea id="bottle-text" rows="4" placeholder="Write something supportive..."></textarea>
+  <button onclick="sendBottle()">Send</button>
+  <button onclick="closeBottleModal()">Cancel</button>
+  <div id="bottle-msg" class="small"></div>
+</div>
+
+<script>
+/* ========== CONFIG ========== */
+const SUPABASE_URL = "https://tuuaxhlorxlvjwhjlxxe.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR1dWF4aGxvcnhsdmp3aGpseHhlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk3MjE2MDEsImV4cCI6MjA3NTI5NzYwMX0.HjJq1QA6fPVypPOVuzSSrMz4ycd3V2ocmVGqfxFVHDs";
+const MOD_EMAILS = ["agarwalpahal5@gmail.om","swarup.kadam17@gmail.com","diya.thanuj@gmail.com","bandyopadhyay.aaroosh@gmail.com"];
+const VALID_USERS = { "user1": "pass1", "mod": "admin123" };
+const PROMPTS = [
+  "Share a positive thought!",
+  "What's something small that made you happy today?",
+  "Give someone an anonymous compliment.",
+  "What's a goal you have for this week?",
+  "Write a short motivational quote."
+];
+/* ========== END CONFIG ========== */
+
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+if(window.emailjs) emailjs.init("kF8oBzDIb2iJYuHVs");
+
+let username = null;
+let isModerator = false;
+let bannedUsers = [];
+let toxicCount = {};
+let toxicAlertSent = {};
+let polls = [];
+
+// Base bad words (core)
+const BASE_BAD = ["fuck","shit","bitch","bastard","asshole","ass","arse","damn","crap","dick","piss","cock","cunt","twat","jerk","douche","prick","bullshit","idiot","moron","stupid","loser","dumb","hate","ugly","noob","scrub","trash","garbage","lame","suck","pedo","rapist","childfucker","nazi","slut","whore","faggot","dyke","kike","chink","spic","coon","retard","simp","incel"];
+
+function normalizeToken(tok){
+  let s = tok.toLowerCase();
+  s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  s = s.replace(/0/g,'o').replace(/1/g,'i').replace(/@/g,'a').replace(/5/g,'s').replace(/!/g,'i').replace(/3/g,'e');
+  s = s.replace(/[^a-z]/g,'');
+  s = s.replace(/(.)\1{2,}/g,'$1$1');
+  return s;
+}
+
+function tokenIsBad(token){
+  const norm = normalizeToken(token);
+  if(!norm) return false;
+  return BASE_BAD.some(bad=>norm===bad||norm.includes(bad));
+}
+
+function censorMessage(text){
+  const parts = text.match(/\S+|\s+/g)||[];
+  return parts.map(p=>/\S/.test(p)&&/[a-z0-9]/i.test(p)&&tokenIsBad(p)?'****':p).join('');
+}
+
+function escapeHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function enterChat(){
+  const u = document.getElementById('login-username').value.trim();
+  const p = document.getElementById('login-password').value.trim();
+  if(!u||!p) return alert("Enter username and password.");
+
+  
+  username = u;
+  isModerator = MOD_EMAILS.includes(username);
+  document.getElementById('login-card').style.display='none';
+  document.getElementById('chat-card').style.display='block';
+  if(isModerator) document.getElementById('mod-panel').style.display='block';
+  pickPrompt();
+  loadMessages();
+  fetchAndDeliverBottle();
+  setInterval(()=>{ computeMoodAndDrift(); fetchAndDeliverBottle(); }, 20000);
+}
+
+// Load messages
+async function loadMessages(){
+  const { data, error } = await supabaseClient.from('messages').select('*').order('created_at',{ascending:true});
+  if(error){ console.error(error); return; }
+  data.forEach(m=>displayChatBubble(m.sender,m.content));
+}
+
+function displayChatBubble(sender, content){
+  const container = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className='message';
+  div.innerHTML=`<div class="small meta">${escapeHtml(sender)}</div><div>${escapeHtml(content)}</div>`;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+// Send chat message with toxicity tracking
+async function sendMessage(){
+  const raw = document.getElementById('message-input').value.trim();
+  if(!raw) return;
+  const cens = censorMessage(raw);
+  if(bannedUsers.includes(username)) return alert("You are banned.");
+  const { error } = await supabaseClient.from('messages').insert([{ sender: username, content: cens }]);
+  if(error) console.error("send error", error);
+  displayChatBubble(username,cens);
+  document.getElementById('message-input').value='';
+
+  if(tokenIsBad(raw)){
+    toxicCount[username]=(toxicCount[username]||0)+1;
+    if(toxicCount[username]>=5 && !toxicAlertSent[username]){
+      notifyModsToxic(username);
+      toxicAlertSent[username]=true;
+    }
+  }
+}
+
+// Notify mods
+function notifyModsToxic(offender){
+  const templateParams={user_name:offender,message:`User "${offender}" has sent 5 or more toxic messages. Please review their activity.`};
+  MOD_EMAILS.forEach(modEmail=>{
+    emailjs.send('service_l7avq2v','template_xfoxxw8',{...templateParams,to_email:modEmail})
+    .then(()=>console.log(`Toxic alert sent to ${modEmail}`))
+    .catch(err=>console.error(`Failed to send alert to ${modEmail}`,err));
+  });
+}
+
+// Mod actions
+async function permaBan(){
+  if(!isModerator) return alert("Only mods ban.");
+  const t=document.getElementById('ban-input').value.trim();
+  if(!t) return;
+  const { error } = await supabaseClient.from('banned_users').insert([{ email:t }]);
+  if(error){ console.error("ban err", error); return; }
+  bannedUsers.push(t);
+  document.getElementById('banned-display').textContent="Banned: "+bannedUsers.join(', ');
+}
+
+async function refreshBanned(){
+  const { data, error } = await supabaseClient.from('banned_users').select('*');
+  if(error){ console.error("ban-load", error); return; }
+  bannedUsers=data.map(r=>r.email);
+  document.getElementById('banned-display').textContent="Banned: "+bannedUsers.join(', ');
+}
+
+// Prompts
+function pickPrompt(){
+  const pr=PROMPTS[Math.floor(Math.random()*PROMPTS.length)];
+  document.getElementById('prompt').textContent=`Prompt: ${pr}`;
+}
+
+// Mood drift
+async function computeMoodAndDrift(){
+  const { data, error } = await supabaseClient.from('messages').select('content').order('created_at',{ascending:false}).limit(30);
+  if(error) return;
+  let score=50;
+  for(const m of data){
+    const t=(m.content||'').toLowerCase();
+    for(const p of ["love","happy","good","nice","great","thank"]) if(t.includes(p)) score+=3;
+    for(const n of ["hate","sad","angry","sucks","mad"]) if(t.includes(n)) score-=3;
+  }
+  score=Math.min(Math.max(score,0),100);
+  const g1=score>=70?'#d4fc79':score>=50?'#a8edea':score>=30?'#cfd9df':'#7f8fa6';
+  const g2=score>=70?'#96e6a1':score>=50?'#fbc2eb':score>=30?'#e2ebf0':'#9aa7b2';
+  document.documentElement.style.setProperty('--bg1',g1);
+  document.documentElement.style.setProperty('--bg2',g2);
+  document.body.style.background=`linear-gradient(135deg, ${g1}, ${g2})`;
+  document.getElementById('happiness-bar').style.width=score+'%';
+  updateTideNotes(score);
+}
+
+function updateTideNotes(score){
+  const div=document.getElementById('tide-notes'); div.innerHTML='';
+  const count=1+Math.floor(score/25);
+  const msgs=["Take a deep breath — you’re okay.","You're doing more than you think.","Small waves carry big healing.","You matter. Even quietly.","Chill moments are powerful."];
+  for(let i=0;i<count;i++){ const d=document.createElement('div'); d.textContent=msgs[Math.floor(Math.random()*msgs.length)]; div.appendChild(d);}
+}
+
+// Message in a Bottle
+async function sendBottleToDB(msg){
+  const since=new Date(Date.now()-24*3600*1000).toISOString();
+  const { data: sent, error: e1 } = await supabaseClient.from('bottles').select('id').eq('sender', username).gte('created_at', since);
+  if(e1||(sent&&sent.length>0)) return false;
+  const { error } = await supabaseClient.from('bottles').insert([{ sender: username, message: msg }]);
+  return !error;
+}
+async function fetchAndDeliverBottle(){
+  if(!username) return;
+  const { data, error } = await supabaseClient.from('bottles').select('*').neq('sender', username).order('created_at',{ascending:true}).limit(1);
+  if(error||!data||data.length===0) return;
+  const b=data[0];
+  showBottleNotification(b.message);
+  await supabaseClient.from('bottles').delete().eq('id',b.id);
+}
+function showBottleNotification(msg){ alert("Bottle Received 🌊: "+msg); }
+function openBottleModal(){ document.getElementById('overlay').style.display='block'; document.getElementById('bottle-modal').style.display='block'; }
+function closeBottleModal(){ document.getElementById('overlay').style.display='none'; document.getElementById('bottle-modal').style.display='none'; document.getElementById('bottle-text').value=''; }
+async function sendBottle(){ const t=document.getElementById('bottle-text').value.trim(); if(!t) return; const ok=await sendBottleToDB(t); document.getElementById('bottle-msg').textContent=ok?'Sent!':'You already sent a bottle in the last 24h.'; if(ok) closeBottleModal(); }
+
+// Rules overlay
+function showRules(){ document.getElementById('overlay').style.display='block'; document.getElementById('rules-card').style.display='block'; }
+function hideRules(){ document.getElementById('overlay').style.display='none'; document.getElementById('rules-card').style.display='none'; }
+
+function logout(){ location.reload(); }
+
+// Simple Polls
+function createPoll(question, options){
+  if(!question||!options||options.length<2) return alert("Poll needs question+2 options");
+  const poll={id:Date.now(),question,options:options.map(o=>({text:o,votes:0}))};
+  polls.push(poll);
+  displayPoll(poll);
+}
+function displayPoll(poll){
+  const div=document.createElement('div'); div.className='card';
+  div.innerHTML=`<h3>${escapeHtml(poll.question)}</h3>`;
+  poll.options.forEach((opt,idx)=>{
+    const btn=document.createElement('button');
+    btn.textContent=`${opt.text} (${opt.votes})`;
+    btn.onclick=()=>{ poll.options[idx].votes++; btn.textContent=`${opt.text} (${opt.votes})`; };
+    div.appendChild(btn);
+  });
+  document.body.appendChild(div);
+}
+
+refreshBanned();
+</script>
+</body>
+</html>
